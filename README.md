@@ -1,71 +1,97 @@
 # Intelligent Healthcare Document Assistant
 
-End-to-end AI system for processing medical documents — OCR extraction, document classification, biomedical NER, risk detection, and drug-interaction decision support, behind a FastAPI + Streamlit app. Includes Qdrant-based multi-doc RAG search, automated PDF reports, and Docker deployment. Capstone project on MTSamples (~5,000 de-identified reports).
+An end-to-end medical document processing system providing multi-format text extraction with OCR fallback, clinical document classification, biomedical entity recognition, summarization, risk & drug-interaction decision support, Qdrant-backed RAG Q&A, multilingual translation, annotations, and PDF report generation — exposed through both a **Streamlit** dashboard and a **FastAPI** REST service.
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white)
 ![Qdrant](https://img.shields.io/badge/Qdrant-DC244C?logo=qdrant&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
-![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97%20Transformers-FFD21E)
 ![spaCy](https://img.shields.io/badge/spaCy-09A3D5?logo=spacy&logoColor=white)
+![Transformers](https://img.shields.io/badge/%F0%9F%A4%97%20Transformers-FFD21E)
+
+> **Disclaimer:** For educational and development use only. This software is not a certified medical device or clinical diagnostic tool, and no HIPAA Business Associate Agreement (BAA) is configured for external LLM/vector API calls.
 
 ---
 
 ## Overview
 
-**Intelligent Healthcare Document Assistant** is an end-to-end AI pipeline for processing medical documents, extracting clinical insights, and supporting decision-making. It was built as a capstone project spanning research/experimentation (Google Colab) and a deployed application (FastAPI + Streamlit).
+The application processes digital and scanned healthcare documents through a multi-stage NLP pipeline (`pipeline.py`) and serves results through two synchronized interfaces sharing local storage folders:
 
-The pipeline ingests scanned or digital medical documents (PDF, DOCX, images), extracts structured clinical entities, classifies document type, flags risk indicators, checks for drug interactions, and generates polished PDF reports — all backed by a persistent, searchable multi-document library.
-
-Dataset: [MTSamples](https://github.com/socd06/medical-nlp) — roughly 5,000 de-identified medical transcription reports (CC0 public domain).
+1. **Interactive Dashboard (`app.py`)** — A phase-organized Streamlit UI with Plotly charts, multi-file image uploads (combined in page order), interactive Q&A, translation, annotations, semantic search, and PDF downloads.
+2. **REST API (`api.py`)** — A FastAPI backend exposing the same ingestion, RAG, translation, library management, and PDF report capabilities for programmatic integration.
 
 ---
 
 ## Key Features
 
-- **Dual-path OCR extraction** — a unified `extract_text_from_file()` router dispatches by file type (PDF, DOCX, image)
-- **Rule-based document classification** — specialty-aware keyword classifier tuned and evaluated on MTSamples
-- **Biomedical NER** — parallel `d4data/biomedical-ner-all` + spaCy (`en_core_web_sm`) pipeline, with post-processing heuristics: word-boundary expansion, NegEx-style negation detection, and lab-value sanity checks
-- **Risk detection engine** (`risk_engine.py`) — flags clinically significant findings from structured report data
-- **Drug interaction & decision support** (`decision_support.py`) — frozenset-keyed interaction database for referral and safety checks, built as an extension layer over risk detection rather than a modification of it
-- **Multi-document RAG library** — persistent Qdrant vector store supporting retrieval-augmented Q&A across documents, with `delete_document()` for right-to-erasure compliance
-- **Automated report generation** — clinical PDF reports via ReportLab Platypus
-- **Annotation system** (`annotation_service.py`) — sticky-note style commentary with document-specific targets generated from pipeline findings
-- **Fine-tuning experiment** — Bio_ClinicalBERT fine-tuned on BC5CDR (F1 ≈ 0.84); documented as a validated methodological experiment, not deployed to production (see [Limitations](#limitations--compliance-notes))
-- **Containerized deployment** — Docker-ready FastAPI backend + Streamlit frontend
+- **Multi-Format Ingestion & OCR Fallback:** Accepts `.pdf`, `.docx`, `.jpg`, `.jpeg`, and `.png`. Supports multi-file uploads in Streamlit to combine multi-page photos into a single document, using `pdfplumber` / `pypdfium2` / `python-docx` with `pytesseract` (`tesseract-ocr`) OCR fallback for scanned files.
+- **Text Cleaning & Statistics:** Normalizes extracted text, saves cleaned text snapshots (`extracted_text/`), and computes token, character, and sentence statistics via NLTK (`punkt`, `punkt_tab`).
+- **Document Classification & Specialty Extraction:** Classifies documents across `Discharge Summary`, `General Medicine`, `Laboratory Report`, `Radiology Report` (MRI/CT), and `Cardiology Report`, routing each type to its corresponding structured extractor.
+- **Biomedical NER:** Runs both `spaCy` (`en_core_web_sm`) and HuggingFace `transformers` medical entity extraction with post-processing.
+- **Clinical Summarization & Decision Support:** Generates structured summaries, computes overall risk (`Low` / `Moderate` / `High`), flags clinical risk indicators, and identifies drug interactions and guideline referrals.
+- **Multi-Document RAG & Semantic Search:** Embeds and indexes documents into Qdrant (`sentence-transformers` + `qdrant-client`) for document-scoped Q&A and cross-document semantic search, with deletion support (`DELETE /api/documents/{document_id}` and Phase 10 UI).
+- **Multilingual Medical Translation:** Translates documents into `English`, `Hindi`, `Kannada`, `Tamil`, `Telugu`, `Malayalam`, `Marathi`, `Bengali`, and `Gujarati` while preserving clinical terminology and dosages.
+- **Annotations & PDF Reports:** Supports severity-flagged clinical annotations (`Critical`, `Important`, etc.) and generates downloadable PDF reports via ReportLab.
 
 ---
 
-## Architecture
+## Repository Structure
 
-The system is organized into 13 phases, spanning text extraction through report generation:
+```text
+.
+├── api.py                             # FastAPI REST API server (port 8000)
+├── app.py                             # Streamlit interactive dashboard (port 8501)
+├── pipeline.py                        # Shared ingestion & Phases 1-6 pipeline logic
+├── classifier_evaluation_results.csv  # Evaluation results across 180 MTSamples records
+├── requirements.txt                   # Python dependencies
+├── Dockerfile.api                     # Container image for FastAPI service
+├── Dockerfile.streamlit               # Container image for Streamlit UI
+├── docker-compose.yml                 # Multi-container setup sharing runtime volumes
+├── .dockerignore                      # Docker build exclusions
+└── .gitignore                         # Ignores venv/, .env, caches, uploads/, .qdrant/, etc.
+```
 
-| Phase | Component | Description |
+> **Note on `src/` package:** `app.py`, `api.py`, and `pipeline.py` import internal modules under `src/` (`src.extraction`, `src.processors`, `src.nlp`, `src.clinical`, `src.reports`, `src.search`, and `src.storage`). Those `src/` modules are not included in this repository checkout and must be supplied before running the application or building the containers.
+
+---
+
+## Application Phases (`app.py`)
+
+| Phase | Section | Capabilities |
 |---|---|---|
-| 1–2 | Text Extraction | Dual-path OCR/document parsing router |
-| 3 | Classification | Rule/keyword-based document type classifier |
-| 4–5 | NER | Biomedical entity recognition + post-processing |
-| 6 | Risk Detection | `risk_engine.py` |
-| 10 | Document Library | Persistent Qdrant vector store, multi-document RAG |
-| 11 | Fine-Tuning (Experimental) | Bio_ClinicalBERT on BC5CDR |
-| 12 | Decision Support | `decision_support.py` — drug interactions |
-| 13 | Report Generation | ReportLab Platypus PDF reports |
-
-**Frontend:** Streamlit (`app.py`) with Plotly visualizations, multi-file upload support
-**Backend:** FastAPI (`api.py`) served via `uvicorn`
+| Home | Upload Document | Upload `.pdf`, `.docx`, `.jpg`, `.jpeg`, `.png` (single or multi-page images) |
+| Phase 1 | PDF Processing | Upload status, extraction method, raw extracted text |
+| Phase 2 | Text Cleaning & Statistics | Word/character/sentence metrics and cleaned text view |
+| Phase 3 | Classification & Extraction | Document class, spaCy & biomedical NER, structured clinical fields |
+| Phase 4 | Summarization | Generated clinical summary |
+| Phase 5 | Interactive Q&A (RAG) | Qdrant indexing status and document-grounded question answering |
+| Phase 6 | Risk & Decision Support | Overall risk level and interactive risk breakdown |
+| Phase 7 | Dashboard | Plotly overview charts, pipeline status, and metadata |
+| Phase 8 | OCR Support | Normal vs. scanned PDF/image OCR workflow details |
+| Phase 9 | Multilingual Translation | Translation across 9 supported languages |
+| Phase 10 | Document Library & Search | List, delete, and semantically search across indexed documents |
+| Phase 12 | Enhanced Decision Support | Drug interaction alerts and clinical referrals |
+| Phase 13 | Downloadable PDF Reports | Generate and download combined clinical PDF reports |
+| Phase 14 | Annotations & Flagging | Add, summarize, and manage flagged section annotations |
+| Raw Data | Raw & Structured Data | Inspect underlying raw text and extracted JSON structures |
 
 ---
 
-## Tech Stack
+## REST API Endpoints (`api.py`)
 
-- **Languages/Frameworks:** Python, Streamlit, FastAPI, uvicorn
-- **ML/NLP:** HuggingFace Transformers (`d4data/biomedical-ner-all`, Bio_ClinicalBERT, distilbart-cnn, roberta-squad2, Helsinki-NLP opus-mt), spaCy, sentence-transformers
-- **Vector Store:** Qdrant (production), ChromaDB (early experimentation)
-- **LLM API:** Groq
-- **Report Generation:** ReportLab Platypus
-- **Containerization:** Docker
-- **Dev Environment:** VS Code (Windows) for deployment, Google Colab for experimentation
+Interactive OpenAPI/Swagger documentation is available at `http://localhost:8000/docs` when the API server is running.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/health` | Health check (`{"status": "ok"}`) |
+| `POST` | `/api/documents/upload` | Upload a document and run extraction, classification, summarization, RAG indexing, and decision support |
+| `GET` | `/api/documents` | List all documents indexed in the library |
+| `GET` | `/api/documents/{document_id}` | Retrieve stored processing results for a document |
+| `DELETE` | `/api/documents/{document_id}` | Delete a document from both the search library and local storage |
+| `POST` | `/api/documents/{document_id}/ask` | Ask a RAG question (`{"question": "..."}`) against a processed document |
+| `POST` | `/api/documents/{document_id}/translate` | Translate document text (`{"target_language": "..."}`) |
+| `GET` | `/api/documents/{document_id}/report` | Generate and download a PDF clinical report |
 
 ---
 
@@ -73,78 +99,83 @@ The system is organized into 13 phases, spanning text extraction through report 
 
 ### Prerequisites
 
-- Python 3.10+
-- Docker (optional, for containerized deployment)
-- A Groq API key
-
-### Installation
-
-```bash
-git clone https://github.com/<your-username>/intelligent-healthcare-document-assistant.git
-cd intelligent-healthcare-document-assistant
-pip install -r requirements.txt
-```
+- **Python 3.11** (matching the container runtime; 3.10+ compatible)
+- **Tesseract OCR** (`tesseract-ocr` system binary on `PATH` for `pytesseract`)
+- **Groq API key** and **Qdrant URL / API key**
+- **Docker & Docker Compose** (optional, for containerized deployment)
 
 ### Environment Variables
 
-Create a `.env` file with:
+Create a `.env` file in the project root (ignored by `.gitignore`):
 
-```
-GROQ_API_KEY=your_key_here
+```env
+GROQ_API_KEY=your_groq_api_key
 QDRANT_URL=your_qdrant_url
-QDRANT_API_KEY=your_qdrant_key
+QDRANT_API_KEY=your_qdrant_api_key
 ```
 
-### Running Locally
-
-Start the backend:
+### Local Installation & Run
 
 ```bash
-uvicorn api:app --reload
+git clone https://github.com/Shivansh07-stack/Healthcare-Intelligent-Document-Assistent.git
+cd Healthcare-Intelligent-Document-Assistent
+pip install -r requirements.txt
+python -m spacy download en_core_web_sm
 ```
 
-Start the frontend:
+Start the FastAPI server (`http://localhost:8000`):
+
+```bash
+uvicorn api:app --reload --port 8000
+```
+
+Start the Streamlit UI (`http://localhost:8501`):
 
 ```bash
 streamlit run app.py
 ```
 
-### Running with Docker
+### Docker Compose Deployment
+
+`docker-compose.yml` builds `Dockerfile.api` and `Dockerfile.streamlit`, injects `.env`, and mounts shared directories (`./uploads`, `./extracted_text`, `./annotations`, `./api_documents`) across both services:
 
 ```bash
-docker build -t healthcare-doc-assistant .
-docker run -p 8000:8000 -p 8501:8501 healthcare-doc-assistant
+docker compose up --build
 ```
 
----
-
-## Limitations & Compliance Notes
-
-This project is a capstone/research build, not a certified clinical or production healthcare system. A few things worth being upfront about:
-
-- **No BAA for LLM API calls.** Q&A and translation features route through the Groq API, and no Business Associate Agreement is in place. This is the most significant compliance gap in the current architecture and is documented here rather than glossed over.
-- **Fine-tuned NER model not in production.** The Bio_ClinicalBERT fine-tuning experiment (BC5CDR, F1 ≈ 0.84) surfaced a domain-shift issue — MRNs and surnames were misclassified as Chemical entities on real scanned hospital documents. It's kept as a documented experiment rather than deployed.
-- **De-identified training data, not de-identification guarantees.** MTSamples is already de-identified; this project does not itself certify de-identification of arbitrary new documents fed into it.
-- **Classifier accuracy is keyword/rule-based**, not a learned model, and has known ceiling effects after targeted keyword tuning.
+- Streamlit Dashboard: `http://localhost:8501`
+- FastAPI Service & Docs: `http://localhost:8000/docs`
 
 ---
 
-## Roadmap
+## Classifier Evaluation Summary
 
-- [ ] Generalized patient name extraction in `lab_processor.py` (two-layer approach: broad field-label vocabulary + hospital-contact stop-boundaries, replacing single-hospital template patching)
-- [ ] Evaluate BAA-compliant LLM hosting options to close the Groq compliance gap
-- [ ] Revisit Bio_ClinicalBERT fine-tuning with domain-shift mitigation for MRN/surname disambiguation
+`classifier_evaluation_results.csv` records a baseline evaluation of the document classifier across **180** MTSamples records (`83 / 180` correct, **46.1%** accuracy):
 
----
-
-## Deliverables
-
-- 10-page project report (Word)
-- 15-slide presentation deck (PowerPoint)
-- Dockerized deployment
+| Expected Label | Correct / Total |
+|---|---|
+| Radiology Report | 23 / 30 |
+| Discharge Summary | 14 / 30 |
+| General Medical Document | 27 / 60 |
+| General Medicine | 12 / 30 |
+| Cardiology Report | 7 / 30 |
 
 ---
 
-## License
+## Tech Stack
 
-Add your license here (e.g. MIT).
+- **Web & API:** Streamlit (`>=1.35`), FastAPI (`>=0.111`), Uvicorn (`>=0.30`), Pydantic, Plotly (`>=5.22`), Pandas (`>=2.2`)
+- **Document & OCR Processing:** `pdfplumber`, `pypdfium2`, `pytesseract` (`tesseract-ocr`), `python-docx`
+- **NLP, Embeddings & LLM:** `transformers`, `torch`, `spacy` (`en_core_web_sm`), `sentence-transformers`, `nltk`, `sentencepiece`, `groq`
+- **Vector Store & Reports:** `qdrant-client`, `reportlab`
+- **Deployment:** Docker, Docker Compose
+
+---
+
+## Limitations
+
+- **Research / Educational Scope:** Outputs (summaries, NER entities, risk flags, drug interactions, referrals) are not clinically validated and must not be used for medical decision-making.
+- **Compliance:** External API calls (Groq / Qdrant) are not backed by a HIPAA BAA in this setup; only de-identified or synthetic documents should be used.
+- **Classification Accuracy:** The baseline rule-based classifier shows notable confusion across overlapping specialties (`46.1%` overall on the 180-record evaluation CSV), especially in Cardiology Report and General Medicine categories.
+
+---
